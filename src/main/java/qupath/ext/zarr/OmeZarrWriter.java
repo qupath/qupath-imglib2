@@ -8,6 +8,7 @@ import dev.zarr.zarrjava.v3.Group;
 import dev.zarr.zarrjava.v3.codec.Codec;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.TransformerException;
 import org.slf4j.Logger;
@@ -127,16 +128,18 @@ public class OmeZarrWriter {
      *
      * @throws InterruptedException if the calling thread is interrupted
      */
-    public void writeImage() throws InterruptedException {
+    public void writeImage() throws InterruptedException, IOException {
         try (ExecutorService executorService = Executors.newFixedThreadPool(
                 numberOfThreads,
                 ThreadTools.createThreadFactory("zarr_writer_", false)
         )) {
+            AtomicInteger numberOfFailedTiles = new AtomicInteger(0);
             for (TileRequest tileRequest : server.getTileRequestManager().getAllTileRequests()) {
                 executorService.execute(() -> {
                     try {
                         writeTile(tileRequest);
                     } catch (Exception e) {
+                        numberOfFailedTiles.incrementAndGet();
                         if (e instanceof InterruptedException) {
                             logger.debug("Writing tile {} interrupted", tileRequest, e);
                             Thread.currentThread().interrupt();
@@ -147,7 +150,9 @@ public class OmeZarrWriter {
                 });
             }
             executorService.shutdown();
-
+            if (numberOfFailedTiles.get() > 0) {
+                throw new IOException(String.format("Writing %d tiles failed", numberOfFailedTiles.get()));
+            }
             try {
                 executorService.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {

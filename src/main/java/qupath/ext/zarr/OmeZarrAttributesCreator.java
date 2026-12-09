@@ -1,12 +1,12 @@
 package qupath.ext.zarr;
 
 import java.util.LinkedHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import qupath.lib.common.ColorTools;
 import qupath.lib.images.servers.ImageServerMetadata;
-import qupath.lib.images.servers.PixelCalibration;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
@@ -17,15 +17,9 @@ import java.util.stream.IntStream;
  */
 class OmeZarrAttributesCreator {
 
+    private static final Logger logger = LoggerFactory.getLogger(OmeZarrAttributesCreator.class);
     private static final String VERSION = "0.5";
     private final ImageServerMetadata metadata;
-    private enum Dimension {
-        X,
-        Y,
-        Z,
-        C,
-        T
-    }
 
     /**
      * Create an instance of the attributes' creator.
@@ -43,23 +37,35 @@ class OmeZarrAttributesCreator {
     public Map<String, Object> getGroupAttributes() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("version", VERSION);
-        out.put("multiscales", List.of(Map.of(
-                        "axes", getAxes(),
-                        "datasets", getDatasets(),
-                        "name", metadata.getName(),
-                        "version", VERSION
-                )));
-        out.put("omero", Map.of(
-                        "name", metadata.getName(),
-                        "version", VERSION,
-                        "channels", getChannels(),
-                        "rdefs", Map.of(
-                                "defaultT", 0,
-                                "defaultZ", 0,
-                                "model", "color"
-                        )
-                )
-        );
+        Map<String, Object> multiscales = new LinkedHashMap<>() {
+            {
+                put("axes", ZarrWriterUtils.getAxes(metadata));
+                put("datasets", getDatasets());
+                put("version", VERSION);
+            }
+        };
+
+        Map<String, Object> omero = new LinkedHashMap<>() {
+            {
+                put("version", VERSION);
+                put("channels", getChannels());
+                put("rdefs", Map.of(
+                    "defaultT", 0,
+                    "defaultZ", 0,
+                    "model", "color"
+                ));
+            }
+        };
+        var name = metadata.getName();
+        if (name == null) {
+            logger.debug("Image has null name");
+        } else {
+            omero.put("name", name);
+            multiscales.put("name", name);
+        }
+
+        out.put("multiscales", List.of(multiscales));
+        out.put("omero", omero);
         if (metadata.getChannelType() == ImageServerMetadata.ChannelType.CLASSIFICATION) {
             out.putAll(getLabelInfo());
         }
@@ -110,24 +116,6 @@ class OmeZarrAttributesCreator {
         return Map.of("_ARRAY_DIMENSIONS", arrayDimensions);
     }
 
-    private List<Map<String, Object>> getAxes() {
-        List<Map<String, Object>> axes = new ArrayList<>();
-
-        if (metadata.getSizeT() > 1) {
-            axes.add(getAxis(Dimension.T));
-        }
-        if (metadata.getSizeC() > 1) {
-            axes.add(getAxis(Dimension.C));
-        }
-        if (metadata.getSizeZ() > 1) {
-            axes.add(getAxis(Dimension.Z));
-        }
-        axes.add(getAxis(Dimension.Y));
-        axes.add(getAxis(Dimension.X));
-
-        return axes;
-    }
-
     private List<Map<String, Object>> getDatasets() {
         double[] downsamples = metadata.getPreferredDownsamplesArray();
 
@@ -140,10 +128,13 @@ class OmeZarrAttributesCreator {
     }
 
     private List<Map<String, Object>> getChannels() {
-        Object maxValue = metadata.isRGB() ? Integer.MAX_VALUE : switch (metadata.getPixelType()) {
-            case UINT8, INT8 -> Byte.MAX_VALUE;
-            case UINT16, INT16 -> Short.MAX_VALUE;
-            case UINT32, INT32 -> Integer.MAX_VALUE;
+        Object maxValue = metadata.isRGB() ? 255 : switch (metadata.getPixelType()) {
+            case UINT8 -> 255;
+            case INT8 -> Byte.MAX_VALUE;
+            case UINT16 -> 65535;
+            case INT16 -> Short.MAX_VALUE;
+            case UINT32 -> (2 * (long)Integer.MAX_VALUE) + 1;
+            case INT32 -> Integer.MAX_VALUE;
             case FLOAT32 -> Float.MAX_VALUE;
             case FLOAT64 -> Double.MAX_VALUE;
         };
@@ -171,50 +162,7 @@ class OmeZarrAttributesCreator {
                 .toList();
     }
 
-    private Map<String, Object> getAxis(Dimension dimension) {
-        Map<String, Object> axis = new HashMap<>();
-        axis.put("name", switch (dimension) {
-            case X -> "x";
-            case Y -> "y";
-            case Z -> "z";
-            case T -> "t";
-            case C -> "c";
-        });
-        axis.put("type", switch (dimension) {
-            case X, Y, Z -> "space";
-            case T -> "time";
-            case C -> "channel";
-        });
 
-        switch (dimension) {
-            case X -> {
-                if (metadata.getPixelCalibration().getPixelWidthUnit().equals(PixelCalibration.MICROMETER)) {
-                    axis.put("unit", "micrometer");
-                }
-            }
-            case Y -> {
-                if (metadata.getPixelCalibration().getPixelHeightUnit().equals(PixelCalibration.MICROMETER)) {
-                    axis.put("unit", "micrometer");
-                }
-            }
-            case Z -> {
-                if (metadata.getPixelCalibration().getZSpacingUnit().equals(PixelCalibration.MICROMETER)) {
-                    axis.put("unit", "micrometer");
-                }
-            }
-            case T -> axis.put("unit", switch (metadata.getTimeUnit()) {
-                case NANOSECONDS -> "nanosecond";
-                case MICROSECONDS -> "microsecond";
-                case MILLISECONDS -> "millisecond";
-                case SECONDS -> "second";
-                case MINUTES -> "minute";
-                case HOURS -> "hour";
-                case DAYS -> "day";
-            });
-        }
-
-        return axis;
-    }
 
     private Map<String, Object> getCoordinateTransformation(float downsample) {
         List<Float> scales = new ArrayList<>();

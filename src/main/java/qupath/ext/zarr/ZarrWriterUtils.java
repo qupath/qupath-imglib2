@@ -20,7 +20,9 @@ import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.TransformerException;
 import qupath.lib.awt.common.BufferedImageTools;
 import qupath.lib.common.ColorTools;
+import qupath.lib.images.servers.ImageServer;
 import qupath.lib.images.servers.ImageServerMetadata;
+import qupath.lib.images.servers.PixelCalibration;
 import qupath.lib.images.servers.PixelType;
 import qupath.lib.images.servers.TileRequest;
 
@@ -38,6 +40,14 @@ class ZarrWriterUtils {
 
     private static final String OME_FOLDER_NAME = "OME";
     private static final String OME_METADATA_FILE_NAME = "METADATA.ome.xml";
+    enum Dimension {
+        X,
+        Y,
+        Z,
+        C,
+        T
+    }
+
 
     private ZarrWriterUtils() {
         throw new AssertionError("This class is not instantiable.");
@@ -56,7 +66,7 @@ class ZarrWriterUtils {
         return Math.min(
                 imageSize,
                 maxNumberOfChunks > 0 ?
-                        Math.max(tileSize, imageSize / maxNumberOfChunks) :
+                        Math.max(tileSize, Math.ceilDiv(imageSize, maxNumberOfChunks)) :
                         tileSize
         );
     }
@@ -126,11 +136,13 @@ class ZarrWriterUtils {
     ) throws IOException, ZarrException {
         Map<Integer, Array> levels = new HashMap<>();
         double[] downsamples = metadata.getPreferredDownsamplesArray();
+        String[] axes = getAxes(metadata).stream().map(a -> a.get("name")).toArray(String[]::new);
 
         for (int level = 0; level < downsamples.length; level++) {
             Array array = Array.create(
                     storeHandle.resolve(String.valueOf(level)),
                     Array.metadataBuilder()
+                            .withDimensionNames(axes)
                             .withShape(ZarrWriterUtils.getDimensionsOfImage(metadata, downsamples[level]))
                             .withChunkShape(ZarrWriterUtils.getDimensionsOfChunks(metadata, chunkWidth, chunkHeight))
                             .withCodecs(codecs.toArray(new Codec[0]))
@@ -424,5 +436,69 @@ class ZarrWriterUtils {
         } catch (ZarrException e) {
             throw new IllegalStateException("Unable to initialize default codecs", e);
         }
+    }
+
+    static List<Map<String, Object>> getAxes(ImageServerMetadata metadata) {
+        List<Map<String, Object>> axes = new ArrayList<>();
+
+        if (metadata.getSizeT() > 1) {
+            axes.add(getAxis(Dimension.T, metadata));
+        }
+        if (metadata.getSizeC() > 1) {
+            axes.add(getAxis(Dimension.C, metadata));
+        }
+        if (metadata.getSizeZ() > 1) {
+            axes.add(getAxis(Dimension.Z, metadata));
+        }
+        axes.add(getAxis(Dimension.Y, metadata));
+        axes.add(getAxis(Dimension.X, metadata));
+
+        return axes;
+    }
+
+
+    private static Map<String, Object> getAxis(Dimension dimension, ImageServerMetadata metadata) {
+        Map<String, Object> axis = new HashMap<>();
+        axis.put("name", switch (dimension) {
+            case X -> "x";
+            case Y -> "y";
+            case Z -> "z";
+            case T -> "t";
+            case C -> "c";
+        });
+        axis.put("type", switch (dimension) {
+            case X, Y, Z -> "space";
+            case T -> "time";
+            case C -> "channel";
+        });
+
+        switch (dimension) {
+            case X -> {
+                if (metadata.getPixelCalibration().getPixelWidthUnit().equals(PixelCalibration.MICROMETER)) {
+                    axis.put("unit", "micrometer");
+                }
+            }
+            case Y -> {
+                if (metadata.getPixelCalibration().getPixelHeightUnit().equals(PixelCalibration.MICROMETER)) {
+                    axis.put("unit", "micrometer");
+                }
+            }
+            case Z -> {
+                if (metadata.getPixelCalibration().getZSpacingUnit().equals(PixelCalibration.MICROMETER)) {
+                    axis.put("unit", "micrometer");
+                }
+            }
+            case T -> axis.put("unit", switch (metadata.getTimeUnit()) {
+                case NANOSECONDS -> "nanosecond";
+                case MICROSECONDS -> "microsecond";
+                case MILLISECONDS -> "millisecond";
+                case SECONDS -> "second";
+                case MINUTES -> "minute";
+                case HOURS -> "hour";
+                case DAYS -> "day";
+            });
+        }
+
+        return axis;
     }
 }

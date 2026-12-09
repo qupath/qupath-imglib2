@@ -159,7 +159,7 @@ public class PyramidalOmeZarrWriter {
         try {
             int numberOfDownsamples = downsamplesOutputImage.size();
             var attributes = new OmeZarrAttributesCreator(new ImageServerMetadata.Builder(server.getMetadata())
-                    .levelsFromDownsamples(firstDownsampleOnInputImage)
+                    .levelsFromDownsamples(1)
                     .pixelCalibration(server.getMetadata().getPixelCalibration().createScaledInstance(firstDownsampleOnInputImage, firstDownsampleOnInputImage))
                     .build()
             ).getGroupAttributes();
@@ -173,7 +173,8 @@ public class PyramidalOmeZarrWriter {
                     levels.get(0),
                     server,
                     executorService,
-                    (message, progress) -> onProgress.updateProgress("Writing level " + 0, progress / numberOfDownsamples)
+                    (message, progress) ->
+                            onProgress.updateProgress("Writing level " + 0, progress / numberOfDownsamples)
             );
 
             for (int i = 1; i < numberOfDownsamples; i++) {
@@ -196,7 +197,7 @@ public class PyramidalOmeZarrWriter {
 
                 var levelAttrs = new OmeZarrAttributesCreator(new ImageServerMetadata.Builder(server.getMetadata())
                         .levelsFromDownsamples(downsamplesOutputImage.stream().limit(i+1).mapToDouble(d -> d).toArray())
-                        .pixelCalibration(server.getMetadata().getPixelCalibration().createScaledInstance(downsamplesOutputImage.get(i), downsamplesOutputImage.get(i)))
+                        .pixelCalibration(server.getMetadata().getPixelCalibration().createScaledInstance(firstDownsampleOnInputImage, firstDownsampleOnInputImage))
                         .build()
                 ).getGroupAttributes();
                 Attributes levelAttributes = new Attributes(levelAttrs);
@@ -465,7 +466,7 @@ public class PyramidalOmeZarrWriter {
             ImageServer<BufferedImage> server,
             ExecutorService executorService,
             ProgressMonitor onProgress
-    ) throws InterruptedException {
+    ) throws InterruptedException, IOException {
         long[] imageDimensions = ZarrWriterUtils.getDimensionsOfImage(server.getMetadata(), downsample);
         Collection<TileRequest> tileRequests = getTileRequestsForLevel(
                 path,
@@ -482,6 +483,7 @@ public class PyramidalOmeZarrWriter {
 
         CountDownLatch latch = new CountDownLatch(tileRequests.size());
         AtomicInteger numberOfTilesProcessed = new AtomicInteger(0);
+        AtomicInteger numberOfTilesFailed = new AtomicInteger(0);
         for (TileRequest tileRequest: tileRequests) {
             executorService.execute(() -> {
                 try {
@@ -494,6 +496,7 @@ public class PyramidalOmeZarrWriter {
                             aa
                     );
                 } catch (Throwable e) {
+                    numberOfTilesFailed.incrementAndGet();
                     if (e.getCause() instanceof InterruptedException) {
                         logger.debug("Tile {} writing interrupted", tileRequest, e);
                     } else {
@@ -508,6 +511,12 @@ public class PyramidalOmeZarrWriter {
             });
         }
         latch.await();
+        if (numberOfTilesFailed.get() > 0) {
+            throw new IOException(
+                    String.format(
+                            "%d tiles failed writing %s at level %d",
+                            numberOfTilesFailed.get(), path, level));
+        }
     }
 
     private static Collection<TileRequest> getTileRequestsForLevel(
