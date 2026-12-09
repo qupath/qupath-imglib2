@@ -1,6 +1,5 @@
 package qupath.ext.zarr;
 
-import dev.zarr.zarrjava.ZarrException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.lib.images.servers.ImageServer;
@@ -87,9 +86,6 @@ public class OmeZarrImageWriter implements ImageWriter<BufferedImage> {
         } catch (InterruptedException e) {
             logger.debug("Zarr image writing to {} interrupted", pathOutput, e);
             Thread.currentThread().interrupt();
-        } catch (ZarrException e) {
-            logger.error("Error writing Zarr to {}", pathOutput, e);
-            Thread.currentThread().interrupt();
         }
     }
 
@@ -104,17 +100,17 @@ public class OmeZarrImageWriter implements ImageWriter<BufferedImage> {
     }
 
     @Override
-    public void writeImage(ImageServer<BufferedImage> server, RegionRequest region, OutputStream stream) throws IOException {
+    public void writeImage(ImageServer<BufferedImage> server, RegionRequest region, OutputStream stream) {
         throw new UnsupportedOperationException("Zarr images can't be written to output streams");
     }
 
     @Override
-    public void writeImage(BufferedImage img, OutputStream stream) throws IOException {
+    public void writeImage(BufferedImage img, OutputStream stream) {
         writeImage(new WrappedBufferedImageServer(null, img), stream);
     }
 
     @Override
-    public void writeImage(ImageServer<BufferedImage> server, OutputStream stream) throws IOException {
+    public void writeImage(ImageServer<BufferedImage> server, OutputStream stream) {
         writeImage(server, RegionRequest.createInstance(server), stream);
     }
 }
