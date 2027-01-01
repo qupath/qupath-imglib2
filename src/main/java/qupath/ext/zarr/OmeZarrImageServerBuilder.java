@@ -202,6 +202,8 @@ public class OmeZarrImageServerBuilder implements ImageServerBuilder<BufferedIma
     }
 
     private static List<ImageChannel> parseChannels(Omero omero) {
+        if (omero == null)
+            return List.of();
         List<ImageChannel> channels = new ArrayList<>();
         var omeroChannels = omero.channels();
         for (int c = 0; c < omeroChannels.size(); c++) {
